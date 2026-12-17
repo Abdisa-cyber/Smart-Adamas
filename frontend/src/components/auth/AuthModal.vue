@@ -80,10 +80,14 @@ async function handleGoogleSignIn() {
   try {
     await triggerSocialAuth('google')
   } finally {
-    // Graceful fallback if redirect didn't unload page
-    setTimeout(() => {
+    if (errorMessage.value) {
       isGoogleLoading.value = false
-    }, 3000)
+    } else {
+      // Graceful fallback if redirect didn't unload page
+      setTimeout(() => {
+        isGoogleLoading.value = false
+      }, 3000)
+    }
   }
 }
 

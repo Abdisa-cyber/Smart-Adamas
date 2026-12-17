@@ -25,8 +25,9 @@ export function useAuthState() {
   const errorMessage = ref<string | null>(null)
   const isInvalidOtp = ref(false)
 
-  // Resend Timer
+  // Resend Timer & Duplicate-Submit Protection
   const resendCooldown = ref(0)
+  const lastRequestedTarget = ref<{ channel: AuthChannel; target: string } | null>(null)
   let cooldownTimer: ReturnType<typeof setInterval> | null = null
 
   // Computed properties
@@ -88,8 +89,13 @@ export function useAuthState() {
 
   // ── Send OTP (Default Phone or Email) ──────────────────────────────────
   async function requestOtp(): Promise<boolean> {
+    if (isLoading.value) {
+      return false
+    }
+
     clearErrors()
 
+    let normalizedTarget = ''
     if (channel.value === 'phone') {
       const validation = normalizedPhoneData.value
       if (!validation.isValid) {
@@ -97,6 +103,7 @@ export function useAuthState() {
         status.value = 'error'
         return false
       }
+      normalizedTarget = validation.e164
     } else {
       const trimmedEmail = email.value.trim()
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -105,6 +112,20 @@ export function useAuthState() {
         status.value = 'error'
         return false
       }
+      normalizedTarget = trimmedEmail.toLowerCase()
+    }
+
+    if (
+      resendCooldown.value > 0 &&
+      lastRequestedTarget.value?.channel === channel.value &&
+      lastRequestedTarget.value?.target === normalizedTarget
+    ) {
+      status.value = 'error'
+      errorMessage.value =
+        channel.value === 'email'
+          ? `Please wait ${resendCooldown.value}s before requesting another sign-in link for this email address, or enter a different email.`
+          : `Please wait ${resendCooldown.value}s before requesting another verification code for this phone number.`
+      return false
     }
 
     status.value = 'sending_otp'
@@ -126,6 +147,7 @@ export function useAuthState() {
 
       status.value = 'idle'
       otpDigits.value = ['', '', '', '', '', '']
+      lastRequestedTarget.value = { channel: channel.value, target: normalizedTarget }
       startCooldown(60)
       return true
     } catch (err: any) {

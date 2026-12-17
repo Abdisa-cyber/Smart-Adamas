@@ -120,4 +120,49 @@ describe('useAuthState Composable', () => {
     expect(result.success).toBe(false)
     expect(authState.errorMessage.value).toBe('Anonymous sign-in disabled')
   })
+
+  it('prevents duplicate concurrent OTP submissions while a request is in flight', async () => {
+    let resolveOtp!: (val: { user: null; session: null }) => void
+    vi.mocked(supabaseAuth.supabaseAuthService.sendEmailOtp).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOtp = resolve
+        })
+    )
+
+    const authState = useAuthState()
+    authState.switchChannel('email')
+    authState.email.value = 'user@example.com'
+
+    const first = authState.requestOtp()
+    const second = authState.requestOtp()
+
+    expect(await second).toBe(false)
+    expect(supabaseAuth.supabaseAuthService.sendEmailOtp).toHaveBeenCalledTimes(1)
+
+    resolveOtp({ user: null, session: null })
+    expect(await first).toBe(true)
+  })
+
+  it('blocks repeated requests for the same email during cooldown but allows a different email', async () => {
+    const authState = useAuthState()
+    authState.switchChannel('email')
+    authState.email.value = 'first@example.com'
+
+    expect(await authState.requestOtp()).toBe(true)
+    expect(supabaseAuth.supabaseAuthService.sendEmailOtp).toHaveBeenCalledTimes(1)
+
+    // Return to input step and try the same email (even with different casing/spaces)
+    authState.changeTarget()
+    authState.email.value = '  FIRST@example.com '
+    expect(await authState.requestOtp()).toBe(false)
+    expect(authState.errorMessage.value).toContain('before requesting another sign-in link for this email address')
+    expect(supabaseAuth.supabaseAuthService.sendEmailOtp).toHaveBeenCalledTimes(1)
+
+    // A different email address should still be allowed during the cooldown
+    authState.email.value = 'second@example.com'
+    expect(await authState.requestOtp()).toBe(true)
+    expect(supabaseAuth.supabaseAuthService.sendEmailOtp).toHaveBeenCalledTimes(2)
+    expect(supabaseAuth.supabaseAuthService.sendEmailOtp).toHaveBeenLastCalledWith('second@example.com')
+  })
 })
